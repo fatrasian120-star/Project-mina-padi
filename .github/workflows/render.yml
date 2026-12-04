@@ -1,0 +1,54 @@
+name: render-mina-padi-3d
+on:
+  workflow_dispatch:
+    inputs:
+      ss:
+        description: "Anti-aliasing (1 = cepat, 2 = halus tapi ~4x lebih lama)"
+        default: "1"
+      audio:
+        description: "Path file narasi di repo (opsional, mis. voice.mp3)"
+        default: ""
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [f01, f02, f03, f04, f05, f06]
+        chunk: ["0-1", "2-3", "4-5", "6-7"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt && python -m playwright install --with-deps chromium
+      - name: Render potongan baris
+        run: python render.py scenes/${{ matrix.scene }}.json out/${{ matrix.scene }}_rows${{ matrix.chunk }}.png --w 1080 --h 1920 --rows 8 --only ${{ matrix.chunk }} --ss ${{ inputs.ss }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.scene }}-${{ matrix.chunk }}
+          path: out/*.png
+  merge:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with: { pattern: "part-*", merge-multiple: true, path: out }
+      - name: Gabung + grading tiap frame
+        run: |
+          for s in f01 f02 f03 f04 f05 f06; do python post.py out/$s --w 1080 --h 1920 --rows 8; done
+      - name: Rangkai video
+        run: |
+          AUD=""
+          if [ -n "${{ inputs.audio }}" ] && [ -f "${{ inputs.audio }}" ]; then AUD="--audio ${{ inputs.audio }}"; fi
+          python make_video.py out/f01.png out/f02.png out/f03.png out/f04.png out/f05.png out/f06.png --dur 7 --fade 0.5 $AUD --out out/mina_padi.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hasil-mina-padi
+          path: |
+            out/f0*.png
+            out/mina_padi.mp4
