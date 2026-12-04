@@ -1,0 +1,49 @@
+name: merge-only
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Angka ID run render yang sudah selesai (dari URL .../actions/runs/ANGKA)"
+        required: true
+      audio:
+        description: "Path file narasi di repo (opsional, mis. voice.mp3)"
+        default: ""
+      dur:
+        description: "Detik per frame"
+        default: "7"
+permissions:
+  contents: read
+  actions: read
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "part-*"
+          merge-multiple: true
+          path: out
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Gabung + grading tiap frame
+        run: |
+          for s in f01 f02 f03 f04 f05 f06; do python post.py out/$s --w 1080 --h 1920 --rows 8; done
+      - name: Simpan frame dulu
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-png
+          path: out/f0?.png
+      - name: Rangkai video
+        run: |
+          AUD=""
+          if [ -n "${{ inputs.audio }}" ] && [ -f "${{ inputs.audio }}" ]; then AUD="--audio ${{ inputs.audio }}"; fi
+          python make_video.py out/f01.png out/f02.png out/f03.png out/f04.png out/f05.png out/f06.png --dur ${{ inputs.dur }} --fade 0.5 $AUD --out out/mina_padi.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-mina-padi
+          path: out/mina_padi.mp4
