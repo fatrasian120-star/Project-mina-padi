@@ -1,54 +1,47 @@
-name: render-mina-padi-3d
+name: render
 on:
-  workflow_dispatch:
-    inputs:
-      ss:
-        description: "Anti-aliasing (1 = cepat, 2 = halus tapi ~4x lebih lama)"
-        default: "1"
-      audio:
-        description: "Path file narasi di repo (opsional, mis. voice.mp3)"
-        default: ""
+  workflow_dispatch: {}
+
 jobs:
-  render:
+  frames:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        scene: [f01, f02, f03, f04, f05, f06]
-        chunk: ["0-1", "2-3", "4-5", "6-7"]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }
-      - run: pip install -r requirements.txt && python -m playwright install --with-deps chromium
-      - name: Render potongan baris
-        run: python render.py scenes/${{ matrix.scene }}.json out/${{ matrix.scene }}_rows${{ matrix.chunk }}.png --w 1080 --h 1920 --rows 8 --only ${{ matrix.chunk }} --ss ${{ inputs.ss }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - name: Render
+        run: |
+          A=$(( ${{ matrix.part }} * 204 ))
+          B=$(( A + 203 ))
+          if [ $B -gt 2033 ]; then B=2033; fi
+          node render.mjs frames "$A-$B"
       - uses: actions/upload-artifact@v4
         with:
-          name: part-${{ matrix.scene }}-${{ matrix.chunk }}
-          path: out/*.png
-  merge:
-    needs: render
+          name: frames-${{ matrix.part }}
+          path: frames
+          retention-days: 1
+
+  video:
+    needs: frames
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }
-      - run: pip install -r requirements.txt
       - uses: actions/download-artifact@v4
-        with: { pattern: "part-*", merge-multiple: true, path: out }
-      - name: Gabung + grading tiap frame
-        run: |
-          for s in f01 f02 f03 f04 f05 f06; do python post.py out/$s --w 1080 --h 1920 --rows 8; done
-      - name: Rangkai video
-        run: |
-          AUD=""
-          if [ -n "${{ inputs.audio }}" ] && [ -f "${{ inputs.audio }}" ]; then AUD="--audio ${{ inputs.audio }}"; fi
-          python make_video.py out/f01.png out/f02.png out/f03.png out/f04.png out/f05.png out/f06.png --dur 7 --fade 0.5 $AUD --out out/mina_padi.mp4
+        with:
+          pattern: frames-*
+          path: frames
+          merge-multiple: true
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-numpy
+      - run: test $(ls frames/f*.jpg | wc -l) -eq 2034
+      - run: python3 audio.py && python3 mix.py && bash finish.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: hasil-mina-padi
-          path: |
-            out/f0*.png
-            out/mina_padi.mp4
+          name: video-final
+          path: out/*.mp4
